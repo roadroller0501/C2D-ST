@@ -3,7 +3,7 @@
 The YAML files in `configs/` are the configuration files of the in-house ESPnet-SPK fork,
 unchanged except for two cosmetic edits: the header comment of each file, and the experiment-
 directory names inside `init_param`, which were renamed to match the descriptive file names used
-here (§5). Because the code is not released, this page defines **every key and every string value**
+here (§5). This page defines **every key and every string value**
 that appears in them, so that the files can be read without the code. Architecture details are in
 [`architecture_spec.md`](architecture_spec.md); the training/scoring protocol in
 [`training_and_scoring.md`](training_and_scoring.md).
@@ -31,6 +31,7 @@ Several keys select a module by name. These are the names used in the released f
 | | `redimnat4_encoder` | Same encoder with the axial block replaced by a collapsed 1D transformer block (Table 2, "Axial → 1D"). |
 | | `redimnat5_encoder` | Same encoder plus the two ConvNeXt switches `use_convnext_na_2d` / `use_convnext_nattn_1d` (Table 4). |
 | `pooling` | `chn_attn_stat` | ECAPA-style attentive statistics pooling (spec §3). |
+| | `chn_attn_stat_legacy` | The same module under the name used in `recipes/`: ESPnet changed its own `chn_attn_stat` in 202409. |
 | `projector` | `rawnet3` | `BatchNorm1d → Linear(→192)` embedding head. |
 | `preprocessor` | `spkfull` | Speaker-task preprocessor: random crop, MUSAN / RIR augmentation, label mapping (spec §4). |
 | `loss` | `sphereface2` | SphereFace2 with additive (C-type) margin (spec §3). |
@@ -180,7 +181,7 @@ preprocessor_conf:
 | `valid_iterator_type` | `sequence` | Validation trials in file order. |
 | `shuffle_within_batch` | `false` | Keep the sampler's order inside a batch. |
 | `drop_last_iter` | `true` | Drop the last incomplete batch. |
-| `use_amp` | `true` | Enable automatic mixed precision. Also applied at embedding extraction. |
+| `use_amp` | `true` | Enable automatic mixed precision for training. Not applied at embedding extraction: the extractor's own `--use_amp` (default false) replaces it, and the inference configs do not set it, so embeddings were extracted in fp32 (`training_and_scoring.md` §4). |
 | `grad_clip` | 9999 | L2 gradient-norm clipping threshold (effectively off). |
 | `keep_nbest_models` | 3 | Framework checkpoint-retention option (recipe default). The final-epoch checkpoint (`latest.pth`) is the one evaluated. |
 | `best_model_criterion` | `[[valid, eer, min]]` | Framework checkpoint-ranking option (recipe default); the validation set is the VoxCeleb1-O trial list. Not what is evaluated — see `latest.pth` above. |
@@ -207,7 +208,8 @@ exclude_weight_decay_conf:
                                 # additionally no decay on RPB, LayerScale γ, aggregation weights
 scheduler: CosineAnnealingWarmupRestartsFix
 scheduler_conf:
-  first_cycle_steps: 42660      # length of the (only) cycle in optimizer steps = epochs × iters/epoch ÷ accum_grad
+  first_cycle_steps: 42660      # length of the (only) cycle in optimizer steps = epochs × ceil(iters/epoch ÷ accum_grad);
+                                # a run without skipped steps makes 42640 (floor: the count restarts every epoch)
   cycle_mult: 2.0               # length multiplier for subsequent cycles (never reached)
   max_lr: 0.008                 # peak learning rate
   min_lr: 0.00000008            # lr at step 0 and at the end of the cycle
@@ -224,7 +226,7 @@ scheduler_conf:
 | `decode_full.yaml` | `target_duration` | −2560 | Negative → use the whole utterance (up to 2560 s); positive would mean fixed-length crops. |
 | | `num_eval` | 1 | Number of crops per utterance (irrelevant for full-length). |
 | | `average_embd` | `true` | Average the crop embeddings into one per utterance. |
-| | `valid_batch_size` / `num_workers` | 1 / 1 | One utterance per forward pass. Keep this at 1 for full-length extraction: with a larger batch the extractor truncates every utterance in the batch to the shortest one. |
+| | `valid_batch_size` / `num_workers` | 1 / 1 | One utterance per forward pass. Keep this at 1 for full-length extraction: the extractor of the 202402 tree truncated every utterance in a larger batch to the shortest one; `c2dst.espnet.spk_embed_extract` stops with an error instead. |
 | `decode_cohort_full.yaml` | same extraction keys | | Applied to cohort utterances. |
 | | `num_cohort_spk` | 5994 | Number of VoxCeleb2-dev speakers used as cohort (all). |
 | | `num_utt_per_spk` | 10 | Utterances selected per cohort speaker. |
@@ -245,7 +247,7 @@ how the runs were executed are:
 
 | Key | Value | Meaning |
 |---|---|---|
-| `ngpu`, `dist_world_size`, `multiprocessing_distributed`, `dist_backend` | 1, 4, true, nccl | 4-GPU single-node DDP (`ngpu` is per process). |
+| `ngpu`, `dist_world_size`, `multiprocessing_distributed`, `dist_backend` | 1, 4, true, nccl | 4-GPU single-node DDP (`ngpu` is per process). Pretraining used 4 GPUs in epochs 1 and 4–12 and 3 GPUs in epochs 2–3 and 13–20 (`training_and_scoring.md` §3). |
 | `seed` | 0 | Random seed. |
 | `spk_num` | 5994 | Number of training speakers (17 982 for the speed-perturbed pretraining set). |
 | `spk2utt` | path | Speaker → utterance list used to build the label map. |

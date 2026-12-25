@@ -1,0 +1,22 @@
+# Inference settings of the paper, merged into one file: stage 3 of run_c2dst.sh
+# passes it to extraction (c2dst.espnet.spk_embed_extract), cohort / QMF list
+# generation and score normalisation.
+
+# embedding extraction: whole utterance, one forward pass per utterance
+num_workers: 1
+valid_batch_size: 1
+target_duration: -2560  # seconds; negative = no cropping, up to 2560 s
+num_eval: 1
+average_embd: true
+
+# AS-Norm cohort: first 10 utterances (shuffled, NumPy seed 0) of each of the
+# 5994 VoxCeleb2-dev speakers, averaged per speaker, top 500
+num_cohort_spk: 5994
+num_utt_per_spk: 10
+utt_select_sec: 0
+average_spk: true
+adaptive_cohort_size: 500
+
+# quality measure function (QMF): short < 6 s <= long, 10000 draws per condition
+qmf_dur_thresh: 6
+qmf_num_trial_per_condition: 10000

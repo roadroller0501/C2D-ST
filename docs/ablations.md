@@ -17,6 +17,9 @@ which points at the variant's own pretraining run.
 | 2D NA → ConvNeXt | 4 | 6.97 M | 0.580 | `na2d_to_convnext_{pretrain,lmft}.yaml` |
 | 1D NA → ConvNeXt | 4 | 6.94 M | 0.503 | `na1d_to_convnext_{pretrain,lmft}.yaml` |
 
+The parameter counts are the paper's figures. The released C2D-ST model has 6,913,172
+parameters without the SphereFace2 head (6.91 M); the paper prints 6.92 M.
+
 ---
 
 ## Table 2 — attention structure

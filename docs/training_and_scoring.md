@@ -16,9 +16,10 @@ the released YAMLs are its configuration files.
 | MUSAN | noise augmentation (pretraining) | speech / noise / music lists |
 | RIRS_NOISES | reverberation augmentation (pretraining) | simulated small + medium rooms only |
 
-Audio is stored as 16 kHz flac. VoxCeleb2 (distributed as m4a) must be converted to 16 kHz
-wav/flac beforehand; the data-preparation script only lists `.wav`/`.flac` files. **No duration
-filtering** is applied to the training utterances.
+Audio is stored as 16 kHz flac. VoxCeleb2 (distributed as m4a) was converted beforehand; the
+in-house data-preparation script lists only `.wav` and `.flac` files. The released recipe uses
+the stock ESPnet script, which lists only `.wav` ([`code.md`](code.md#espnet-v202612post1)).
+**No duration filtering** is applied to the training utterances.
 
 ## 2. Phase 1 — pretraining (`configs/c2dst_pretrain.yaml`)
 
@@ -26,7 +27,7 @@ filtering** is applied to the training utterances.
 - 20 epochs, effective batch 1 536, AdamW (wd 0.05), single cosine cycle, peak lr 8e-3, 10 %
   linear warm-up, min lr 8e-8.
 - Batching: each epoch is one random permutation of all training utterances (re-seeded with the
-  epoch index), cut into global batches of 64; the last incomplete batch is dropped. One random
+  epoch index), cut into global batches (64 in the YAML, 96 or 128 in the run, see the end of §3); the last incomplete batch is dropped. One random
   crop per utterance per epoch.
 - SphereFace2 C-type, s 32, m 0.2, t 3, λ 0.7, 17 982 anchors.
 - RoPE reference length `extra_len: 150` frames (3 s after the stem's ↓2).
@@ -53,9 +54,16 @@ Initialised from the phase-1 final weights (`init_param`), including the loss an
 | `extra_len` | 150 | **300** |
 | `num_eval` (validation crops) | 5 | 3 |
 
-Everything else (architecture, optimizer, weight-decay exclusions) is unchanged. The active
-batch block in the YAML is the 4-GPU one; framework defaults not written in the YAML are listed in
-`config_reference.md` §4.
+Everything else (architecture, optimizer, weight-decay exclusions) is unchanged. In
+`configs/c2dst_lmft.yaml` the active batch block is the 4-GPU one (64 × 6, 16 per GPU), which the
+LMFT run used; framework defaults not written in the YAML are listed in `config_reference.md` §4.
+The table's pretraining column gives `configs/c2dst_pretrain.yaml`, whose active block is the
+2-GPU one (64 × 24, 32 per GPU).
+
+The pretraining run itself did not use that 2-GPU block. Its logs show 32
+utterances per GPU throughout, on 4 GPUs (`batch_size` 128, `accum_grad` 12: epochs 1 and 4–12)
+and on 3 GPUs (96 and 16: epochs 2–3 and 13–20), with the same effective batch of 1 536.
+`recipes/espnet/conf/c2dst_pretrain.yaml` uses the 4-GPU setting.
 
 Final-epoch weights: cosine + AS-Norm → **"+ LMFT" row** (0.31 / 0.44 / 0.80, avg 0.517);
 cosine + AS-Norm + QMF → **"+ LMFT + QMF" row** (0.29 / 0.44 / 0.79, avg 0.507).
@@ -70,9 +78,13 @@ valid_batch_size: 1      # one utterance per forward pass (variable length)
 ```
 
 One embedding per full-length utterance for test, cohort and QMF-training utterances alike. The
-model is in eval mode: no augmentation, BatchNorm in inference mode, the forward pass runs under
-automatic mixed precision with the embedding cast back to fp32 before saving (raw
-projector output, not L2-normalised — the QMF norm features rely on this), and the NTK RoPE
+model is in eval mode: no augmentation, BatchNorm in inference mode, the forward pass runs in
+fp32, and the embedding is saved as the raw projector output (not L2-normalised; the QMF norm
+features rely on this). Extraction ran without AMP: the in-house extractor
+(`SpkTrainer.extract_embed`) autocasts to bfloat16 only when `use_amp` is set and bf16 is
+available, and `use_amp` came from `spk_embed_extract`'s own `--use_amp` (default false), which
+replaces the training config's `use_amp: true` when the two sets of arguments are merged; the
+inference configs do not set it. The NTK RoPE
 extrapolation is active whenever the utterance exceeds 150 (phase-1 model) or 300 (LMFT model)
 frames.
 
@@ -110,8 +122,7 @@ qmf_dur_thresh: 6                  # "short" < 6 s ≤ "long"
 qmf_num_trial_per_condition: 10000
 ```
 
-**Training trials** are built from VoxCeleb2 dev, excluding utterances shorter than 2 s and the
-utterances used in the AS-Norm cohort; speakers need ≥ 2 usable utterances in a duration class to
+**Training trials** are built from VoxCeleb2 dev, excluding utterances shorter than 2 s; speakers need ≥ 2 usable utterances in a duration class to
 be eligible. The generator seeds NumPy with 0 and makes 10 000 sampling attempts per condition:
 
 | Condition | Target attempts (same speaker) | Non-target attempts (different speakers) |
@@ -157,11 +168,17 @@ architectural keys differ. Config pairs and diffs are in `ablations.md`.
   warm-up-then-cosine schedule, the schedule starts at `min_lr`; (iii) the AS-Norm cohort is
   speaker-averaged (5 994 vectors) before the top-500 selection, which the paper does not spell out.
 - All numbers are from single runs, `seed: 0`; run-to-run variance was not measured.
-- The cohort-utterance and QMF-trial generators both seed NumPy with 0, so their sampling is
-  deterministic given identical inputs. Two things still vary between environments: the QMF
-  generator iterates Python sets whose order depends on the interpreter's hash seed, and the recipe
-  reuses previously generated cohort / QMF lists if they exist. The sensitivity of the final EER to
-  these lists has not been measured.
+- The cohort-utterance and QMF-trial generators both seed NumPy with 0. In the paper's run the
+  QMF generator listed Python sets, whose order depends on the interpreter's hash seed, so the
+  paper's QMF list cannot be regenerated (it is published with the weights, without file
+  paths; `run_c2dst.sh --paper_lists`); the released generator sorts those sets and writes the
+  same list for every hash seed. The recipe reuses previously generated cohort / QMF lists if they
+  exist. With the released LMFT weights and the released code, the cohort list regenerates
+  identically (for the same utterances and sample counts, and `spk2utt` with the speakers in the
+  same order, C locale), and the regenerated QMF list (same target trials, other non-target trials) changes
+  AS-Norm + QMF on Vox1-O / E / H from 0.293 / 0.0339, 0.440 / 0.0440, 0.793 / 0.0762 (the paper's
+  list) to 0.293 / 0.0346, 0.441 / 0.0442, 0.797 / 0.0766 (`code.md`, Verification).
 - Every reported number is the final-epoch checkpoint (`latest.pth`) of a run of fixed length
   (20 epochs, then 2).
-- Parameter counts (6.92 M etc.) exclude the loss anchors.
+- Parameter counts (6.92 M etc.) exclude the loss anchors. 6.92 M is the figure printed in the
+  paper; the released model has 6,913,172 parameters without the anchors (6.91 M).

@@ -250,7 +250,7 @@ exclude_weight_decay: true
 exclude_weight_decay_conf: {normalization_weight_decay: false, bias_weight_decay: false}
 scheduler: CosineAnnealingWarmupRestartsFix
 scheduler_conf:
-  first_cycle_steps: 42660    # = total optimizer steps → one cosine cycle, no restart
+  first_cycle_steps: 42660    # cycle length; the run ends just before it → no restart
   cycle_mult: 2.0             # unused
   max_lr: 0.008
   min_lr: 0.00000008
@@ -265,14 +265,20 @@ in the model (attention, projections, FFN); stochastic depth is the only regular
 weight decay and data augmentation.
 
 **Batching.** `batch_size` in the YAML is the *global* batch (split across GPUs); the effective
-batch is `batch_size × accum_grad`. Steps per epoch = `num_iters_per_epoch / accum_grad`.
+batch is `batch_size × accum_grad`. Steps per epoch = `num_iters_per_epoch / accum_grad`, rounded
+up in the table; `first_cycle_steps` is that number × epochs.
 
-| | `batch_size` | `accum_grad` | effective | `num_iters_per_epoch` | steps/epoch | epochs | total steps | GPUs in the YAML |
+| | `batch_size` | `accum_grad` | effective | `num_iters_per_epoch` | steps/epoch | epochs | `first_cycle_steps` | GPUs in the YAML |
 |---|---|---|---|---|---|---|---|---|
 | Pretrain | 64 | 24 | **1 536** | 51 187 (3 276 027 utts / 64) | 2 133 | 20 | 42 660 | 2 |
 | LMFT | 64 | 6 | **384** | 17 062 (1 092 009 utts / 64) | 2 844 | 2 | 5 688 | 4 |
 
+The accumulation count restarts every epoch, so a run without skipped steps makes
+2 132 × 20 = 42 640 and 2 843 × 2 = 5 686 steps, 20 and 2 before the end of the cycle.
+
 The YAMLs carry commented-out blocks for other GPU counts that keep the effective batch fixed.
+The pretraining run itself used other GPU counts than the YAML's active block, at 32 utterances
+per GPU; see `training_and_scoring.md` §3.
 
 Other flags: `use_amp: true` enables automatic mixed precision.
 `iterator_type: random` (random utterance sampling, one random

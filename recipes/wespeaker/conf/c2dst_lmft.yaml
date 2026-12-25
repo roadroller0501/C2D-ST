@@ -1,0 +1,146 @@
+# C2D-ST large-margin fine-tuning for WeSpeaker (6 s crops, no augmentation,
+# 2 epochs), started from the final pretraining checkpoint copied to
+# <exp_dir>/models/model_0.pt and passed as --checkpoint; WeSpeaker keeps the
+# first 5994 SphereFace2 rows (the speakers at speed 1.0).
+# Mirrors recipes/espnet/conf/c2dst_lmft.yaml; run with c2dst.wespeaker.train.
+# See docs/wespeaker_training.md.
+
+exp_dir: exp/C2DST-LM
+gpus: [0, 1, 2, 3]   # a list; WeSpeaker indexes it (--gpus "[0,1,2,3]" on the command line also works)
+num_avg: 1           # the paper uses the final epoch, not an average
+seed: 0
+num_epochs: 2
+save_epoch_interval: 1
+log_batch_interval: 100
+
+# ESPnet update rule (c2dst.wespeaker.executor). Global batch =
+# batch_size (per GPU) x GPUs x accum_grad = 16 x 4 x 6 = 384.
+# Keep that product when changing the GPU count; the per-GPU batch is also
+# the BatchNorm batch (16 in the paper's LMFT run).
+accum_grad: 6
+grad_clip: 9999
+enable_amp: true     # bfloat16 on GPUs with native bf16, float16 + GradScaler otherwise
+amp_dtype: auto
+
+dataloader_args:
+  batch_size: 16      # per GPU
+  num_workers: 8
+  pin_memory: false
+  prefetch_factor: 4
+  drop_last: true
+
+dataset_args:
+  sample_num_per_epoch: 0   # one pass: utterances
+  shuffle: true
+  shuffle_args:
+    shuffle_size: 2500
+  filter: false
+  resample_rate: 16000
+  speed_perturb: false
+  chunk_samples: 96000 # 6.0 s crops, as ESPnet target_duration
+  num_frms: 599        # unused when chunk_samples is set
+  aug_prob: 0.0        # no augmentation
+  frontend: melspec_torch_fix
+  melspec_torch_fix_args:
+    preemp: true
+    n_fft: 512
+    log: true
+    win_length: 400
+    hop_length: 160
+    f_min: 20
+    f_max: 7600
+    n_mels: 80
+    normalize: mvn
+  cmvn: false          # the frontend normalises each utterance
+  spec_aug: false
+
+model: C2DST
+model_init: null
+model_args:
+  feat_dim: 80
+  embed_dim: 192
+  exclude_weight_decay: true
+  encoder_conf:
+    #redim
+    stem_size: 32
+    stem_kernel_size:
+    - 3
+    - 2
+    stem_stride:
+    - 1
+    - 2
+    stem_padding:
+    - 1
+    - 0
+    stage_config: 's5_d2-2_s_16l_k7_div24_div48_g1'
+    na_type_2d: 'nattn2d_decay_rpb_v1'
+    ga_type_2d: 'axial_static_v1'
+    ffn_2d_type: 'swiglu'
+    redim_mult: 4
+    ls_init_2d: 0.00001
+    redim_stem_norm_in_type: "bn"
+    redim_proj_norm_in_type: "bn"
+    redim_proj_norm_out_type: "bn"
+    redim_fin_norm_type: "bn"
+    redim_block_norm_type: "ln"
+    redim_aggregation_type: 'ws2d'
+    redim_post_post_norm: false
+    #1d transformer
+    output_size_1d: 144
+    nattn_heads_1d: 9
+    gattn_heads_1d: 3
+    linear_units_1d: 576
+    kernel_size_1d: 31
+    num_blocks_1d: 8
+    gattn_freq_1d: 4
+    mfa_freq: 1
+    nattn_type_1d: "nattn1d_decay_rpb_v1"
+    gattn_type_1d: "gattn1d_static_v1"
+    norm_1d_type: "ln"
+    ffn_1d_type: "swiglu"
+    ls_init_1d: 0.00001
+    fin_norm_1d_type: "identity"
+    #share
+    drop_path_rate: 0.1
+    drop_path_policy: linear
+    activation_type: swish
+    init_style: v5
+    mfa: true
+    extra_type: ntk
+    extra_len: 300
+
+projection_args:
+  project_type: sphereface2
+  scale: 32.0
+  t: 3
+  lanbuda: 0.7
+  margin_type: C
+  easy_margin: false
+
+margin_scheduler: MarginScheduler
+margin_update:       # constant margin, as ESPnet loss_conf.margin
+  initial_margin: 0.3
+  final_margin: 0.3
+  increase_start_epoch: 1
+  fix_start_epoch: 1
+  update_margin: false
+  increase_type: exp
+
+loss: CrossEntropyLoss   # not used: SphereFace2 returns its own loss
+loss_args: {}
+
+optimizer: C2DSTAdamW
+optimizer_args:
+  lr: 0.0003          # overridden by the scheduler
+  weight_decay: 0.05
+  amsgrad: false
+
+# ESPnet cosineannealingwarmuprestartsfix; steps = optimizer updates
+scheduler: CosineAnnealingWarmupRestartsFix
+scheduler_args:
+  first_cycle_steps: 5688
+  cycle_mult: 2.0
+  max_lr: 0.0003
+  min_lr: 3.0e-08
+  warmup_steps: 569
+  gamma: 1.0

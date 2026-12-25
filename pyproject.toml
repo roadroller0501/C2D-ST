@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "c2dst"
+dynamic = ["version"]
+description = "C2D-ST: Continuous 2D Spectral-Temporal Transformer for speaker verification (Interspeech 2026)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = ["torch>=2.4", "torchaudio", "numpy", "pyyaml", "soundfile"]
+
+[project.optional-dependencies]
+# Triton kernels for neighborhood attention on CUDA (sm75+). The Linux CUDA wheels of
+# PyTorch already depend on triton; this extra is for installs where PyTorch did not
+# bring it. Without Triton, CUDA runs the plain PyTorch path (slower, more memory).
+# Triton 2.3 (PyTorch 2.3) has no exp2, which the fused kernel needs.
+triton = ["triton>=3.0"]
+
+[tool.setuptools]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+
+[tool.setuptools.dynamic]
+version = { attr = "c2dst.__version__" }   # the one place the version is written
+
+[tool.setuptools.packages.find]
+include = ["c2dst*"]

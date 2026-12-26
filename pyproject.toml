@@ -17,6 +17,8 @@ dependencies = ["torch>=2.4", "torchaudio", "numpy", "pyyaml", "soundfile"]
 # bring it. Without Triton, CUDA runs the plain PyTorch path (slower, more memory).
 # Triton 2.3 (PyTorch 2.3) has no exp2, which the fused kernel needs.
 triton = ["triton>=3.0"]
+# tools/export_onnx.py: writes the graph (onnx) and compares it with PyTorch (onnxruntime)
+onnx = ["onnx", "onnxruntime"]
 
 [tool.setuptools]
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

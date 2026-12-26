@@ -18,18 +18,22 @@ and a component-level specification detailed enough to re-implement the model.
 The code is released: the model with a Triton port of the unfused NATTEN neighborhood-attention
 ops (`na2d_qk`/`na2d_av`, `na1d_qk`/`na1d_av`) that the paper's code relied on and a fused
 Triton kernel used on CUDA, training and evaluation recipes for current ESPnet (v.202612.post1)
-with the paper's scoring scripts, and inference and training with WeSpeaker. Installation,
-weights and usage are in [`docs/code.md`](docs/code.md). Evaluating the released weights with
-this code reproduces the per-set values of the AS-Norm LMFT row of Table 1 with the cohort list
-this code generates (it equals the paper's). The per-set values of the AS-Norm + QMF row are
-reproduced with the paper's cohort and QMF lists, which are in the Hugging Face repository of
-the weights as utterance ids, trials and labels without file paths (`run_c2dst.sh --paper_lists`
-fills in the paths from your own VoxCeleb2-dev data). With the QMF list this code generates,
-Vox1-O / E / H give 0.293 / 0.0346, 0.441 / 0.0442 and 0.797 / 0.0766 (EER % / minDCF) instead
-of 0.293 / 0.0339, 0.440 / 0.0440 and 0.793 / 0.0762 with the paper's lists. The pretraining row
-was checked with the pretrained weights, which are not released, and the Avg columns were not
-recomputed. The training code was checked with partial runs only
+with the paper's scoring scripts, inference and training with WeSpeaker, and an export of the
+model to ONNX. Installation, weights and usage are in [`docs/code.md`](docs/code.md). Evaluating
+the released weights with this code reproduces the per-set values of the AS-Norm LMFT row of
+Table 1 with the cohort list this code generates (it equals the paper's). The per-set values of
+the AS-Norm + QMF row are reproduced with the paper's cohort and QMF lists, which are in the
+Hugging Face repository of the weights as utterance ids, trials and labels without file paths
+(`run_c2dst.sh --paper_lists` fills in the paths from your own VoxCeleb2-dev data). With the QMF
+list this code generates, Vox1-O / E / H give 0.293 / 0.0346, 0.441 / 0.0442 and 0.797 / 0.0766
+(EER % / minDCF) instead of 0.293 / 0.0339, 0.440 / 0.0440 and 0.793 / 0.0762 with the paper's
+lists. The pretraining row was checked with the pretrained weights, which are not released, and
+the Avg columns were not recomputed. The training code was checked with partial runs only
 ([Verification](docs/code.md#verification)).
+
+For inference without PyTorch, download [`c2dst_lmft.onnx`](https://huggingface.co/roadroller0501/C2D-ST/resolve/main/c2dst_lmft.onnx)
+and follow the [ONNX Runtime example](docs/code.md#onnx). The model takes 16 kHz mono audio and
+returns a 192-dimensional speaker embedding.
 
 ---
 
@@ -43,9 +47,9 @@ recomputed. The training code was checked with partial runs only
 | [`configs/ablations/`](configs/ablations/) | Pretrain + LMFT config pairs for every row of Tables 2–4 (record only: the ablation models are not in the released code) |
 | [`c2dst/`](c2dst/) | Model code, ESPnet plugin, WeSpeaker plugin |
 | [`recipes/`](recipes/) | ESPnet v.202612.post1 recipe (configs, the paper's scoring scripts, `run_c2dst.sh`, `paper_lists.py` for the paper's cohort and QMF lists, `prepare_data.sh` for the data directories, `make_vox1_eh.sh` for those of Vox1-E/-H) and WeSpeaker configs |
-| [`tools/`](tools/) | Export of release weight files from an ESPnet checkpoint (`export_weights.py`); WeSpeaker ark to `.npz` for the paper's scoring scripts (`ark_to_npz.py`) |
-| [`tests/`](tests/) | Tests (`python3 -m pytest tests`; those that need CUDA, Triton, ESPnet or WeSpeaker skip without it) |
-| [`docs/code.md`](docs/code.md) | Installation, weights, inference, training and scoring with the released code |
+| [`tools/`](tools/) | Export of release weight files from an ESPnet checkpoint (`export_weights.py`); export of the model to ONNX (`export_onnx.py`); WeSpeaker ark to `.npz` for the paper's scoring scripts (`ark_to_npz.py`) |
+| [`tests/`](tests/) | Tests (`python3 -m pytest tests`; those that need CUDA, Triton, ESPnet, WeSpeaker, `onnx` or `onnxruntime` skip without it) |
+| [`docs/code.md`](docs/code.md) | Installation, weights, inference, ONNX export, training and scoring with the released code |
 | [`docs/wespeaker_training.md`](docs/wespeaker_training.md) | Training with WeSpeaker and how it was checked against ESPnet |
 | [`docs/config_reference.md`](docs/config_reference.md) | **Start here to read the YAMLs**: every key and module name in the config files defined, plus the framework defaults the YAMLs rely on |
 | [`docs/architecture_spec.md`](docs/architecture_spec.md) | Component-level specification of the model behind the config keys |

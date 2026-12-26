@@ -2,7 +2,8 @@
 
 Model code, weights and ESPnet training recipes of C2D-ST for the latest ESPnet
 (v.202612.post1), inference and training with the latest WeSpeaker (master, September 2026),
-and a plain PyTorch entry point for inference. Paths are relative to the repository root.
+a plain PyTorch entry point for inference and an export to ONNX. Paths are relative to the
+repository root.
 
 | Path | Content |
 |---|---|
@@ -12,6 +13,7 @@ and a plain PyTorch entry point for inference. Paths are relative to the reposit
 | `recipes/espnet/` | pretraining / LMFT configs, inference config, the paper's scoring scripts (`local/`), `run_c2dst.sh` for `egs2/voxceleb/spk1` |
 | `recipes/wespeaker/` | WeSpeaker configs: inference (`c2dst_infer.yaml`), pretraining and LMFT ([`wespeaker_training.md`](wespeaker_training.md)) |
 | `tools/export_weights.py` | ESPnet checkpoint to release weight files |
+| `tools/export_onnx.py` | weights to one ONNX file, waveform to embedding ([ONNX](#onnx)) |
 | `tools/ark_to_npz.py` | WeSpeaker embedding ark to `.npz` for the paper's scoring scripts |
 | `tests/` | tests (`python3 -m pytest tests`) |
 
@@ -50,6 +52,7 @@ Python >= 3.9, PyTorch >= 2.4 with torchaudio; Triton >= 3.0 for the CUDA kernel
 ```bash
 pip install .                  # torch, torchaudio, numpy, pyyaml, soundfile
 pip install ".[triton]"        # also triton, if your PyTorch did not bring it
+pip install ".[onnx]"          # also onnx and onnxruntime, for the ONNX export
 ```
 
 The Linux CUDA wheels of PyTorch already depend on `triton`, so there `pip install .` gets the
@@ -58,10 +61,10 @@ build from source). The Triton kernels need a GPU of compute capability 7.5 (Tur
 (they were tested on sm75 GPUs only: TITAN RTX and RTX 2080 Ti); older GPUs use the PyTorch path.
 
 The tests were run with Python 3.12, PyTorch 2.11 and Triton 3.6. With older versions only part of
-them was run: the CPU tests with Python 3.9 and PyTorch 2.4.1 (without the ones that need ESPnet
-or WeSpeaker), and the model and kernel tests on CUDA with PyTorch 2.4.1 and Triton 3.0.0. There,
-bf16 inputs do not compile on GPUs older than sm80; Triton 3.3.1 is the oldest version with which
-they did. C2D-ST uses bf16 on those GPUs only when told to: inference and embedding extraction
+them was run: the CPU tests with Python 3.9 and PyTorch 2.4.1 (without the ones that need ESPnet,
+WeSpeaker or ONNX), and the model and kernel tests on CUDA with PyTorch 2.4.1 and Triton 3.0.0.
+There, bf16 inputs do not compile on GPUs older than sm80; Triton 3.3.1 is the oldest version with
+which they did. C2D-ST uses bf16 on those GPUs only when told to: inference and embedding extraction
 run in fp32, and training with AMP in fp16 (`amp_dtype: auto` with WeSpeaker).
 
 On CUDA with Triton, neighborhood attention runs as one fused kernel
@@ -117,7 +120,7 @@ Tests are skipped when something they need is missing. The tests of the Triton k
 compute capability 7.5 or newer and `C2DST_NA_TRITON` not set to `0`; other CUDA cases need only
 CUDA. The bf16 cases of `tests/test_na_fused.py` are also skipped on GPUs older than sm80 with
 Triton older than 3.3.1. The ESPnet, WeSpeaker and scoring-script tests need that framework
-installed.
+installed, and `tests/test_export_onnx.py` needs `onnx` and `onnxruntime`.
 
 ## Weights
 
@@ -128,19 +131,21 @@ The weights are on Hugging Face at
 |---|---|
 | `c2dst_lmft.pth` | LMFT model, inference only (frontend, encoder, pooling, projector) |
 | `c2dst_lmft_with_loss.pth` | the same plus the SphereFace2 head (`loss.*`), for further fine-tuning |
+| [`c2dst_lmft.onnx`](https://huggingface.co/roadroller0501/C2D-ST/resolve/main/c2dst_lmft.onnx) | LMFT model for [ONNX Runtime](#onnx), including the log-Mel frontend |
 
 SHA-256 of the released files:
 
 ```text
 aa3e2ff741d4721a65a112fdb9e1c1c2bb3dbf0aec9f1ec50cb810cbf6f54096  c2dst_lmft.pth
 8efe74dd39511cea3d31003b88bf29c92980845ce3cd81522b78c7fe881e8559  c2dst_lmft_with_loss.pth
+1924ea5db8a8b4e7cb92935ccd5c3e9044fd1245a9b3e6a13190006c66d51c9e  c2dst_lmft.onnx
 ```
 
 Check a download with `sha256sum weights/c2dst_lmft.pth` (Linux; macOS `shasum -a 256`), or
-save the two lines above as `weights/SHA256SUMS` and run
+save the three lines above as `weights/SHA256SUMS` and run
 `cd weights && sha256sum -c --ignore-missing SHA256SUMS` (it checks the files that are there).
 
-Both are plain PyTorch state_dicts with ESPnet key names. To fine-tune further with ESPnet,
+Both `.pth` files are plain PyTorch state_dicts with ESPnet key names. To fine-tune further with ESPnet,
 start from `c2dst_lmft_with_loss.pth` through `init_param` in a copy of
 `recipes/espnet/conf/c2dst_lmft.yaml` (`init_param: [<C2D-ST>/weights/c2dst_lmft_with_loss.pth]`
 instead of the pretraining path; not through `spk.sh --spk_args`, which `spk.sh` also passes to
@@ -151,7 +156,7 @@ saying so, because it does not report tensors that the file lacks. The pretraine
 weights (before LMFT) are not released.
 
 `python tools/export_weights.py --checkpoint exp/<lmft_exp>/2epoch.pth --out_dir <dir>` writes
-the same two files from an epoch file (`2epoch.pth`, `latest.pth`, not `checkpoint.pth`) of your
+the two `.pth` files from an epoch file (`2epoch.pth`, `latest.pth`, not `checkpoint.pth`) of your
 own LMFT training. The `config.yaml` next to it must describe the released LMFT model; `--config`
 names another file, which needs `--allow_config_elsewhere` when it is in another directory.
 `<dir>` must not exist yet, and `--name` replaces `c2dst_lmft` in the file names.
@@ -232,8 +237,136 @@ Audio and frontend, as in training and evaluation of the paper:
   with cosine similarity.
 * Batch only equal-length inputs: statistics pooling runs over all frames.
 
-On CPU an 8 s utterance takes about 10 s (one container process); on a TITAN RTX
-with Triton about 0.3 s after the first call per length.
+On CPU an 8 s utterance takes about 2.0 s (16 threads of an i7-6950X, without loading the model);
+on a TITAN RTX with Triton about 0.3 s after the first call per length.
+
+## ONNX
+
+Download [`c2dst_lmft.onnx`](https://huggingface.co/roadroller0501/C2D-ST/resolve/main/c2dst_lmft.onnx)
+(28.4 MiB) into the working directory. The graph includes the log-Mel frontend. You can run it
+without installing PyTorch or cloning this repository.
+
+```bash
+pip install onnxruntime numpy soundfile huggingface_hub
+hf download roadroller0501/C2D-ST c2dst_lmft.onnx --local-dir .
+```
+
+To export your own weights, run the following commands from the repository root. Choose a new
+output path if you already downloaded `c2dst_lmft.onnx`.
+
+```bash
+pip install ".[onnx]"
+python tools/export_onnx.py --ckpt weights/c2dst_lmft.pth --output c2dst_lmft.onnx
+```
+
+`--config` is the config of the weights, as for `c2dst.infer` (default: the released LMFT model),
+read as UTF-8. A SphereFace2 head in the weight file is left out. Before the file gets its name, the
+script compares its embeddings in ONNX Runtime with PyTorch for two inputs, one with fewer attention
+frames than `extra_len` and one with more: about 0.25 and 1.5 times `extra_len` with the released
+configs. A config for which no input has fewer is refused. The export stops when the embeddings differ
+by more than 1e-4 of the largest value. Both sides use the same config, so the comparison cannot
+notice weights given with the config of another run (see the warning in
+[Inference](#inference-plain-pytorch-cpu-or-gpu)). An existing `--output` is refused, and the output
+folder must allow hard links (FAT and exFAT do not).
+
+```python
+import numpy as np
+import onnxruntime
+import soundfile
+
+session = onnxruntime.InferenceSession("c2dst_lmft.onnx", providers=["CPUExecutionProvider"])
+
+def embed(path):
+    wav, rate = soundfile.read(path, dtype="float32", always_2d=True)   # (samples, channels)
+    if rate != 16000:
+        raise ValueError(f"{path}: {rate} Hz, resample it to 16000 Hz first")
+    speech = wav.mean(axis=1)[None]                                     # (1, samples)
+    if speech.shape[1] < 480 or np.ptp(speech) == 0:
+        raise ValueError(f"{path}: fewer than 480 samples or a constant signal")
+    return session.run(["embedding"], {"speech": speech})[0][0]         # (192,)
+
+e1, e2 = embed("enroll.wav"), embed("test.wav")
+score = float(e1 @ e2 / (np.linalg.norm(e1) * np.linalg.norm(e2)))
+```
+
+* Input `speech`: float32, (batch, samples), 16 kHz mono in [-1, 1]. The graph does not resample.
+  As with PyTorch, give the whole utterance without normalising it, and batch only inputs of equal
+  length.
+* Output `embedding`: float32, (batch, 192), not L2-normalised. 192 is
+  `projector_conf.output_size` of the released configs. Score with cosine similarity.
+* At least 480 samples (0.03 s) with the released configs. The graph does not test this: with fewer
+  samples ONNX Runtime fails or returns NaN, where the PyTorch model raises `ValueError`. With other
+  frontend or stem settings the shortest input differs.
+* A constant signal, such as all zeros, has no meaningful embedding, and the graph and PyTorch give
+  unrelated vectors for it (cosine 0.01 for 3 s of the value 0.01).
+* Memory grows in steps with the length of the audio and with the batch size. One process on 16
+  threads of an i7-6950X, the first run of a new session in each row, with the PyTorch model on the
+  same CPU next to it:
+
+| Input | Peak memory | Time | PyTorch time |
+|---|---|---|---|
+| 3 s | 0.4 GiB | 0.6 s | 0.8 s |
+| 20 s | 2.2 GiB | 4.1 s | 5.2 s |
+| 30 s | 2.3 GiB | 6.3 s | 8.0 s |
+| 40 s | 4.4 GiB | 8.9 s | 10.9 s |
+| 60 s | 4.4 GiB | 14.7 s | 17.4 s |
+| 90 s | 9.9 GiB | 24.8 s | 26.4 s |
+| 120 s | 13.4 GiB | 36.3 s | 36.0 s |
+| batch of 6, 10 s each | 4.4 GiB | 11.4 s | 16.5 s |
+
+A session used for several lengths, as in the example, needs more, because ONNX Runtime keeps memory
+of earlier runs: 7.2 GiB for 5, 10, 20, 30, 40, 50 and 60 s one after the other (47 s in all), and
+3.5 GiB for 28 random lengths of 4 to 20 s (68 s in all). With `enable_cpu_mem_arena = False` in the
+`onnxruntime.SessionOptions` of the session the same runs need 4.4 and 1.8 GiB but take 81 and 102 s.
+
+As in the evaluation of the paper, give each utterance whole (the scores of the paper also use
+AS-Norm, which the example leaves out). Only when a recording does not fit in memory, cut it into
+segments of at most 60 s (4.4 GiB in the table, more in a session that also runs other lengths) and
+compute one embedding per segment, which differs from the embedding of the whole recording. Leave out
+a last segment of fewer than 480 samples. Audio longer than 69.0 s was not compared with PyTorch, and
+ways to combine the embeddings of several segments were not evaluated.
+
+The graph uses opset 17 and operators of the standard ONNX domain only. The export of the released
+weights was compared with PyTorch on CPU (PyTorch 2.11.0, onnx 1.24.0, ONNX Runtime 1.32.0, Linux)
+for 202 Vox1-O utterances of 4.0 to 69.0 s: 200 random ones (`random.Random(0).sample` of the sorted
+utterances of `veri_test2.txt`), the shortest and the longest. The embeddings, with values up to 67,
+differ by less than 4.6e-5. Computed in float64, the lowest cosine between the two embeddings of an
+utterance exceeds 1 - 4.3e-13, and the cosine scores of all pairs of these utterances differ by at most
+3.4e-7. Very quiet audio differs more, because the variance normalisation enlarges rounding errors in
+bands that hardly change. This was measured on the first 6 s of the 200 random utterances (81 of them
+are shorter and were used whole): scaled by 1/1000 the embeddings differ by at most 4.9 (median
+0.011) with a lowest cosine of 0.995; scaled by 1/10000 they differ by up to 432 (median 3.1), and
+the lowest cosine is 0.00. The export and its tests also ran with PyTorch 2.4.1, onnx 1.23.2 and ONNX
+Runtime 1.23.2 (Python 3.10). The exporter does not require `onnxscript`. We have not tested Windows.
+
+### CUDA inference
+
+We tested `onnxruntime-gpu==1.26.0` on Linux with CUDA 12.8. In an environment with compatible CUDA
+and cuDNN libraries, install the GPU package in place of `onnxruntime` and replace the session
+creation in the example above with the following code.
+
+```python
+options = onnxruntime.SessionOptions()
+options.enable_mem_pattern = False
+session = onnxruntime.InferenceSession(
+    "c2dst_lmft.onnx", sess_options=options, providers=["CUDAExecutionProvider"]
+)
+if session.get_providers()[0] != "CUDAExecutionProvider":
+    raise RuntimeError("ONNX Runtime could not start the CUDA provider")
+```
+
+When one session processes many different input lengths, the default memory settings can exhaust
+GPU memory. On an RTX 2080 Ti, the default session stopped after 1,222 Vox1-O utterances in sorted
+file order. With `enable_mem_pattern = False`, both an RTX 2080 Ti and a TITAN RTX processed all
+4,708 utterances in one session each, one utterance at a time. Peak GPU memory usage was about
+8.3 GiB on each card. Longer inputs can need more memory. In separate sessions with the default
+settings on the TITAN RTX, 60 s and 120 s inputs used about 5.2 and 18.2 GiB respectively and
+took 0.67 and 1.65 s per run after warm-up.
+
+We compared both full CUDA runs with PyTorch on GPU using float64 cosine scores for all 37,611 trials
+in `veri_test2.txt`, without AS-Norm or QMF. The largest absolute score difference was below
+3.6e-7. The [evaluation script](../recipes/espnet/local/calculate_eer_mindcf.py) gave the same
+EER (0.3563%) and minDCF (0.0451 at P_target = 0.01) for all three runs.
 
 ## ESPnet (v.202612.post1)
 
